@@ -19,6 +19,7 @@ Organizer für **ToDos, Kalender, Kanban-Board und Listen** – offline-first, a
 | **Themes** | Hell · Dunkel · Beige · Pastellblau · Cyberpunk · Bauhaus, dazu „System folgen“ |
 
 Zoom: im Kalender (Tag/Woche) und im Board per Zwei-Finger-Geste, `+`/`−` oder `Strg` + Mausrad; der Knopf „Anpassen“ zeigt die ganze Woche bzw. alle vier Board-Spalten auf einen Blick.
+Datumsfelder klappen beim Antippen einen Kalender auf (Monatsraster mit Kalenderwochen, Heute/Leeren, Tastatursteuerung; am Handy ohne Bildschirmtastatur, „Eintippen“ holt sie bei Bedarf); Eintippen geht auch am Desktop weiterhin.
 Uhrzeitfelder schlagen beim Antippen Zeiten im 30-Minuten-Raster vor – eigene Eingaben wie `9:17` gehen weiterhin.
 
 Tastatur: `n` neues Element, `/` Suche. Im Board verschiebt `Alt` + Pfeiltasten die fokussierte Karte.

@@ -1,7 +1,10 @@
 // Wiederverwendbare Bausteine: Dialog/Bottom-Sheet, Bestätigung, Hinweis-Leiste (Toast),
 // Combobox mit Suche, Datums-/Uhrzeitfelder (de-DE, 24 h), Segment-Auswahl.
 
-import { h, $, uid, norm, parseDateInput, parseTimeInput, dateToField, pad } from './util.js';
+import {
+  h, $, uid, norm, parseDateInput, parseTimeInput, dateToField, pad, parseLocal, dayKey, startOfDay, startOfWeek, addDays, addMonths,
+  isoWeek, monLong, wdShort, wdLong, fmtDate,
+} from './util.js';
 import { icon } from './icons.js';
 
 // ------------------------------------------------------------------ Dialoge
@@ -191,26 +194,132 @@ export function combobox({ value = '', getOptions, placeholder = '', ariaLabel, 
 }
 
 // ------------------------------------------------------------------ Datum & Uhrzeit (de-DE, 24 h)
-/** Textfeld „TT.MM.JJJJ“ + Kalenderauswahl. get(): '' (leer) | 'YYYY-MM-DD' | null (ungültig). */
+/** Textfeld „TT.MM.JJJJ“ mit aufklappbarem Kalender (Monatsraster, Kalenderwochen, Heute/Leeren).
+ *  Antippen bzw. Fokussieren klappt den Kalender auf; Eintippen geht weiterhin.
+ *  get(): '' (leer) | 'YYYY-MM-DD' | null (ungültig). */
 export function dateField({ value = '', label, onChange }) {
-  const input = h('input', { type: 'text', inputmode: 'numeric', class: 'dtf-input', placeholder: 'TT.MM.JJJJ', autocomplete: 'off',
-    'aria-label': label, value: dateToField(value) });
-  const native = h('input', { type: 'date', class: 'dtf-native', tabindex: '-1', 'aria-hidden': 'true', value });
-  const btn = h('button', { class: 'btn icon ghost', type: 'button', 'aria-label': `${label}: Kalender öffnen`,
-    onclick: () => { const cur = parseDateInput(input.value); native.value = cur || ''; try { native.showPicker(); } catch { native.click(); } } }, icon('calendar', { size: 18 }));
-  native.addEventListener('change', () => { input.value = dateToField(native.value); validate(); onChange?.(); });
-  const el = h('div', { class: 'dtf' }, input, btn, native);
+  const coarse = matchMedia('(pointer: coarse)').matches;      // Handy/Tablet: Kalender statt Bildschirmtastatur
+  const input = h('input', { type: 'text', inputmode: coarse ? 'none' : 'numeric', class: 'dtf-input', placeholder: 'TT.MM.JJJJ', autocomplete: 'off',
+    role: 'combobox', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', 'aria-label': label, value: dateToField(value) });
+  const btn = h('button', { class: 'btn icon ghost', type: 'button', 'aria-label': `${label}: Kalender öffnen`, 'aria-haspopup': 'dialog',
+    onclick: () => (pop.hidden ? open() : close()) }, icon('calendar', { size: 18 }));
+  const pop = h('div', { class: 'cal-pop', role: 'dialog', 'aria-label': `${label}: Kalender`, hidden: true });
+  const el = h('div', { class: 'dtf' }, input, btn, pop);
+  let view = null;      // erster Tag des angezeigten Monats
+  let hl = null;        // Tag mit Tastaturfokus (Date)
+  let quiet = false;    // Fokus per Code setzen, ohne den Kalender sofort wieder aufzuklappen
+
   const validate = () => {
     const v = parseDateInput(input.value);
     input.classList.toggle('invalid', v === null);
     input.setAttribute('aria-invalid', v === null ? 'true' : 'false');
     return v;
   };
-  input.addEventListener('input', () => { validate(); onChange?.(); });
+  const selectedDate = () => { const v = parseDateInput(input.value); return v ? parseLocal(v) : null; };
+  const first = (d) => new Date(d.getFullYear(), d.getMonth(), 1);
+
+  function render(focusHl = false) {
+    const sel = selectedDate();
+    const today = startOfDay(new Date());
+    const start = startOfWeek(view);
+    const cell = (d) => {
+      const key = dayKey(d);
+      const isHl = hl && key === dayKey(hl);
+      return h('button', {
+        type: 'button', class: `cp-day ${d.getMonth() !== view.getMonth() ? 'out' : ''} ${d.getDay() === 0 || d.getDay() === 6 ? 'we' : ''} ${key === dayKey(today) ? 'today' : ''} ${sel && key === dayKey(sel) ? 'sel' : ''}`,
+        tabindex: isHl ? '0' : '-1', dataset: { date: key }, 'aria-label': `${wdLong(d)}, ${fmtDate(d)}`, 'aria-pressed': String(!!(sel && key === dayKey(sel))),
+        'aria-current': key === dayKey(today) ? 'date' : null, onclick: () => pick(d),
+      }, d.getDate());
+    };
+    const weeks = Array.from({ length: 6 }, (_, w) => {
+      const ws = addDays(start, w * 7);
+      return [h('span', { class: 'cp-kw', 'aria-hidden': 'true' }, isoWeek(addDays(ws, 3))), ...Array.from({ length: 7 }, (_, c) => cell(addDays(ws, c)))];
+    });
+    const nav = (txt, lab, fn) => h('button', { type: 'button', class: 'btn icon ghost small cp-nav', 'aria-label': lab, onclick: () => { view = fn(view); hl = new Date(view.getFullYear(), view.getMonth(), Math.min(hl?.getDate() || 1, new Date(view.getFullYear(), view.getMonth() + 1, 0).getDate())); render(); place(); } }, txt);
+    pop.replaceChildren(
+      h('div', { class: 'cp-head' },
+        nav('«', 'Vorheriges Jahr', (d) => addMonths(d, -12)), nav('‹', 'Vorheriger Monat', (d) => addMonths(d, -1)),
+        h('div', { class: 'cp-title', 'aria-live': 'polite' }, `${monLong(view)} ${view.getFullYear()}`),
+        nav('›', 'Nächster Monat', (d) => addMonths(d, 1)), nav('»', 'Nächstes Jahr', (d) => addMonths(d, 12))),
+      h('div', { class: 'cp-grid', role: 'group', 'aria-label': `${monLong(view)} ${view.getFullYear()}` },
+        h('span', { class: 'cp-kwh', 'aria-hidden': 'true' }, 'KW'),
+        ...['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'].map((d) => h('span', { class: 'cp-wd', 'aria-hidden': 'true' }, d)),
+        ...weeks.flat()),
+      h('div', { class: 'cp-foot' },
+        h('button', { type: 'button', class: 'chip-btn', onclick: () => pick(startOfDay(new Date())) }, 'Heute'),
+        h('button', { type: 'button', class: 'chip-btn', onclick: () => pick(null) }, 'Leeren'),
+        coarse ? h('button', { type: 'button', class: 'chip-btn', onclick: () => { close(); input.inputMode = 'numeric'; input.focus(); } }, 'Eintippen') : null));
+    if (focusHl) pop.querySelector('.cp-day[tabindex="0"]')?.focus({ preventScroll: true });
+  }
+  function place() {
+    const r = input.getBoundingClientRect();
+    const vv = window.visualViewport;
+    const top = vv ? vv.offsetTop : 0, bottom = vv ? vv.offsetTop + vv.height : window.innerHeight;
+    const vw = vv ? vv.width : window.innerWidth;
+    const w = Math.min(310, vw - 16);
+    const need = pop.offsetHeight || 330;
+    const below = bottom - r.bottom - 6, above = r.top - top - 6;
+    const up = below < need && above > below;
+    Object.assign(pop.style, {
+      width: w + 'px', left: Math.max(8, Math.min(r.left, vw - w - 8)) + 'px',
+      top: up ? 'auto' : r.bottom + 4 + 'px', bottom: up ? window.innerHeight - r.top + 4 + 'px' : 'auto',
+      maxHeight: Math.max(200, up ? above : below) + 'px',
+    });
+  }
+  function open(focusDay = false) {
+    if (!pop.hidden) { if (focusDay) render(true); return; }
+    const sel = selectedDate();
+    const base = sel || startOfDay(new Date());
+    view = first(base); hl = base;
+    pop.hidden = false; input.setAttribute('aria-expanded', 'true');
+    render(focusDay); place();
+    document.addEventListener('pointerdown', away, true);
+  }
+  function close(refocus = false) {
+    if (pop.hidden) return;
+    pop.hidden = true; input.setAttribute('aria-expanded', 'false');
+    document.removeEventListener('pointerdown', away, true);
+    if (refocus) { quiet = true; (coarse ? btn : input).focus({ preventScroll: true }); quiet = false; }
+  }
+  const away = (e) => { if (!el.contains(e.target)) close(); };
+  function pick(d) {
+    input.value = d ? dateToField(dayKey(d)) : '';
+    validate(); close(true); onChange?.();
+  }
+  function moveHl(d) {
+    hl = d;
+    if (d.getMonth() !== view.getMonth() || d.getFullYear() !== view.getFullYear()) view = first(d);
+    render(true); place();
+  }
+
+  input.addEventListener('focus', () => { if (!quiet) open(); });
+  input.addEventListener('click', () => open());
+  input.addEventListener('input', () => {
+    const v = validate();
+    if (!pop.hidden && v) { const d = parseLocal(v); view = first(d); hl = d; render(); place(); }
+    onChange?.();
+  });
   input.addEventListener('blur', () => { const v = validate(); if (v) input.value = dateToField(v); });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); open(true); }
+    else if (e.key === 'Escape' && !pop.hidden) { e.preventDefault(); e.stopPropagation(); close(); }
+  });
+  pop.addEventListener('keydown', (e) => {
+    const cur = hl || startOfDay(new Date());
+    const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[e.key];
+    if (step && e.target.classList?.contains('cp-day')) { e.preventDefault(); moveHl(addDays(cur, step)); }
+    else if ((e.key === 'PageUp' || e.key === 'PageDown') && e.target.classList?.contains('cp-day')) { e.preventDefault(); moveHl(addMonths(cur, (e.key === 'PageUp' ? -1 : 1) * (e.shiftKey ? 12 : 1))); }
+    else if (e.key === 'Home' && e.target.classList?.contains('cp-day')) { e.preventDefault(); moveHl(startOfWeek(cur)); }
+    else if (e.key === 'End' && e.target.classList?.contains('cp-day')) { e.preventDefault(); moveHl(addDays(startOfWeek(cur), 6)); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(true); }
+  });
+  el.addEventListener('focusout', (e) => { if (e.relatedTarget && !el.contains(e.relatedTarget)) close(); });
+  addEventListener('resize', () => { if (!pop.hidden) place(); });
+  window.visualViewport?.addEventListener('resize', () => { if (!pop.hidden) place(); });
+  document.addEventListener('scroll', (e) => { if (!pop.hidden && !pop.contains(e.target)) place(); }, true);
   return {
     el, input, get: () => parseDateInput(input.value),
-    set(v) { input.value = dateToField(v); validate(); },
+    set(v) { input.value = dateToField(v); validate(); if (!pop.hidden) { const d = selectedDate(); if (d) { view = first(d); hl = d; } render(); } },
   };
 }
 
